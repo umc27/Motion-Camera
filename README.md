@@ -1,44 +1,111 @@
 # Motion Camera
 
-A local, motion-triggered webcam recorder for Linux. It uses OpenCV background subtraction to detect movement, then records video and microphone audio to local MP4 clips.
+**A simple, local-first, motion-triggered camera recorder for Linux.** Detect movement with a webcam, save video clips, optionally record microphone audio, and keep everything on your own computer.
 
-## Features
+> This project is in early development. Hardware support varies; please report compatibility issues using the GitHub issue templates.
 
-- OpenCV MOG2 motion detection using a 320x240 analysis frame.
-- Low-load idle mode: analyze every second frame (about 5 FPS when the camera runs at 10 FPS).
-- Event mode: analyze every frame and record the camera's configured 640x480 stream at up to 10 FPS.
-- H.264 video encoding (CRF 20, `ultrafast` preset); AAC audio in the final MP4.
-- Microphone audio capture via ALSA at 44.1 kHz stereo while an event is active.
-- 30-second post-motion recording tail.
-- Runs until manually stopped or the 15 GiB recording-storage limit is reached.
-- Local-only: no streaming, cloud upload, or remote access.
+## What it does
+
+- Automatically searches `/dev/video*` for a working camera (or accepts an explicit device).
+- Uses OpenCV MOG2 background subtraction for motion detection.
+- Reduces analysis frequency while idle; analyzes every frame during an event.
+- Records the camera's configured resolution and frame rate on motion.
+- Optionally records microphone audio through ALSA and combines it with video using FFmpeg.
+- Keeps recording for a configurable post-motion interval.
+- Stores recordings locally; no cloud, telemetry, streaming, or automatic uploads.
+- Includes a local diagnostic-report script for opt-in bug reports.
+
+## Quick install (Ubuntu / Debian)
+
+1. Download or clone this repository.
+2. Open a terminal in the project directory.
+3. Run:
+
+   ```bash
+   sudo bash install.sh
+   ```
+
+4. Log out and back in once so your account receives the `video` and `audio` group permissions.
+5. Start recording when ready:
+
+   ```bash
+   sudo systemctl enable --now motion-camera.service
+   ```
+
+6. Stop recording:
+
+   ```bash
+   sudo systemctl disable --now motion-camera.service
+   ```
+
+The installer does not automatically start the camera. You explicitly start it after installation.
+
+## Recordings and logs
+
+- `/opt/motion-camera/recordings/`
+- `/opt/motion-camera/logs/`
+
+Keep these private. They may contain sensitive images and conversations.
+
+## Configuration
+
+Edit `/etc/default/motion-camera` and change `MOTION_CAMERA_ARGS`. Example:
+
+```bash
+MOTION_CAMERA_ARGS="--camera auto --audio-device default --width 1280 --height 720 --fps 15 --post-roll 30 --max-gb 15"
+```
+
+Available options:
+
+- `--camera auto` or a device path such as `/dev/video0`
+- `--audio-device default` (ALSA device name)
+- `--width`, `--height`, `--fps`
+- `--post-roll` seconds after the last motion
+- `--max-gb` storage limit
+- `--no-audio` to disable microphone recording
+
+After editing the configuration, restart the service:
+
+```bash
+sudo systemctl restart motion-camera.service
+```
+
+Camera capabilities differ. A device may silently select a lower resolution or frame rate than requested.
+
+## Diagnostics and feedback
+
+Run:
+
+```bash
+bash diagnostics.sh
+```
+
+This creates a text report on your computer only. **Nothing is sent automatically.** Review and redact it before attaching it to a [bug report](https://github.com/umc27/Motion-Camera/issues/new/choose). Never upload recordings, private audio, passwords, access tokens, or unreviewed logs.
+
+Feature requests and bug reports are welcome. Tell us your Linux distribution, camera model, what you tried, and the exact error.
+
+## Uninstall
+
+```bash
+sudo bash uninstall.sh
+```
+
+The uninstaller removes the service but deliberately keeps recordings and program files. Delete them yourself only if you no longer need them.
 
 ## Requirements
 
-Ubuntu/Debian packages:
+- Linux with Video4Linux2 (V4L2)
+- Python 3 and OpenCV (`python3-opencv`)
+- FFmpeg
+- ALSA utilities (`alsa-utils`) for microphone recording
+- A webcam and, optionally, a microphone
 
-```bash
-sudo apt update
-sudo apt install python3-opencv ffmpeg alsa-utils v4l-utils
-```
+The installer currently targets Ubuntu and Debian-based distributions. Other Linux distributions may work but require manual dependency installation.
 
-The user running the program needs access to the `video` and `audio` groups and the camera/microphone devices.
+## Privacy and consent
 
-## Run manually
+Use only where you have the right to record. Inform people who may be recorded and follow local privacy and audio-recording laws. Audio recording can be disabled with `--no-audio`.
 
-```bash
-python3 motion_camera.py
-```
+## License
 
-By default, the script expects the camera at `/dev/video0` and the ALSA capture device at `hw:0,0`. Review and adjust these constants near the top of `motion_camera.py` for your hardware.
-
-## Output
-
-- `recordings/`: motion-triggered MP4 clips (created automatically).
-- `logs/`: runtime logs (created automatically).
-
-Do not commit recordings or logs. They may contain private audio/video.
-
-## Notes
-
-This project was developed for a specific HP Webcam-50 / Ubuntu setup. Actual resolution and frame rate depend on camera capabilities. The current tested configuration is 640x480 at 10 FPS.
+MIT. See [LICENSE](LICENSE).

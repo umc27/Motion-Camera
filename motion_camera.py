@@ -6,20 +6,41 @@ import time
 import signal
 import logging
 import subprocess
+import argparse
+import glob
 from pathlib import Path
 from datetime import datetime, timedelta
 
-ROOT = Path("/home/ugur/ChatGPT/03_PROJECTS/active/Motion-Camera")
+ROOT = Path(__file__).resolve().parent
 RECORDS = ROOT / "recordings"
 LOGS = ROOT / "logs"
-CAMERA = "/dev/video0"
-WIDTH, HEIGHT, FPS = 640, 480, 10
-POST_ROLL = 30
-RUN_HOURS = None  # None = run until manually stopped or storage limit reached
-MAX_BYTES = 15 * 1024**3
+DEFAULT_WIDTH, DEFAULT_HEIGHT, DEFAULT_FPS = 640, 480, 10
+DEFAULT_POST_ROLL = 30
+DEFAULT_MAX_GB = 15
 MOTION_PIXELS = 2600
 MOTION_HITS = 2
-IDLE_ANALYSIS_EVERY = 2  # 5 FPS analysis while idle; full 10 FPS during an event
+IDLE_ANALYSIS_EVERY = 2
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="Local motion-triggered camera recorder")
+    parser.add_argument("--camera", default="auto", help="Camera device path or 'auto'")
+    parser.add_argument("--audio-device", default="default", help="ALSA capture device")
+    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
+    parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT)
+    parser.add_argument("--fps", type=int, default=DEFAULT_FPS)
+    parser.add_argument("--post-roll", type=int, default=DEFAULT_POST_ROLL)
+    parser.add_argument("--max-gb", type=float, default=DEFAULT_MAX_GB)
+    parser.add_argument("--no-audio", action="store_true", help="Disable microphone recording")
+    return parser.parse_args()
+
+
+ARGS = parse_args()
+CAMERA = ARGS.camera
+AUDIO_DEVICE = ARGS.audio_device
+WIDTH, HEIGHT, FPS = ARGS.width, ARGS.height, ARGS.fps
+POST_ROLL = ARGS.post_roll
+MAX_BYTES = int(ARGS.max_gb * 1024**3)
 
 for p in (RECORDS, LOGS):
     p.mkdir(parents=True, exist_ok=True)
@@ -56,7 +77,7 @@ def start_audio(path):
     out = open(LOGS / "arecord-last.log", "ab", buffering=0)
     try:
         proc = subprocess.Popen(
-            ["/usr/bin/arecord", "-q", "-D", "hw:0,0", "-f", "S16_LE",
+            ["/usr/bin/arecord", "-q", "-D", AUDIO_DEVICE, "-f", "S16_LE",
              "-r", "44100", "-c", "2", str(path)],
             stdin=subprocess.DEVNULL, stdout=out, stderr=out,
             start_new_session=True,
@@ -108,13 +129,26 @@ def mux(video, audio, final):
     return False
 
 def main():
+    global CAMERA
     deadline = time.monotonic() + RUN_HOURS * 3600 if RUN_HOURS is not None else float("inf")
     cap = None
     while not stop_requested and time.monotonic() < deadline:
-        cap = cv2.VideoCapture(CAMERA, cv2.CAP_V4L2)
-        if cap.isOpened():
+        candidates = [CAMERA] if CAMERA != "auto" else sorted(glob.glob("/dev/video*"))
+        for candidate in candidates:
+            index = int(candidate.rsplit("video", 1)[-1]) if candidate.startswith("/dev/video") else candidate
+            try:
+                test_cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
+                if test_cap.isOpened():
+                    ok, _ = test_cap.read()
+                    if ok:
+                        cap = test_cap
+                        CAMERA = candidate
+                        break
+                test_cap.release()
+            except (ValueError, cv2.error):
+                continue
+        if cap is not None:
             break
-        cap.release()
         log.error("CAMERA_OPEN_FAILED; retry in 10 seconds")
         time.sleep(10)
     if cap is None or not cap.isOpened():
@@ -137,6 +171,7 @@ def main():
     video_path = audio_path = final_path = None
     frames = 0
     seen_frames = 0
+    last_storage_check = 0.0
 
     def end_event():
         nonlocal active, video_proc, audio_proc, audio_log, video_path, audio_path, final_path, frames
@@ -191,7 +226,7 @@ def main():
 
             if not active and hits >= MOTION_HITS:
                 if used_bytes() >= MAX_BYTES:
-                    log.error("STORAGE_LIMIT_REACHED limit_gb=15; stopping capture")
+                    log.error("STORAGE_LIMIT_REACHED limit_gb=%s; stopping capture", ARGS.max_gb)
                     break
                 stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
                 video_path = RECORDS / f"{stamp}.video.mp4"
@@ -204,7 +239,7 @@ def main():
                        "-crf", "20", "-pix_fmt", "yuv420p", str(video_path)]
                 video_proc = subprocess.Popen(cmd, stdin=subprocess.PIPE,
                                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-                audio_proc, audio_log = start_audio(audio_path)
+                audio_proc, audio_log = (None, None) if ARGS.no_audio else start_audio(audio_path)
                 active = True
                 frames = 0
                 log.info("MOTION_START video=%s audio=%s", video_path.name,
@@ -221,9 +256,11 @@ def main():
                 if now - last_motion >= POST_ROLL:
                     end_event()
 
-            if used_bytes() >= MAX_BYTES and not active:
-                log.error("STORAGE_LIMIT_REACHED limit_gb=15; stopping capture")
-                break
+            if now - last_storage_check >= 10:
+                last_storage_check = now
+                if used_bytes() >= MAX_BYTES and not active:
+                    log.error("STORAGE_LIMIT_REACHED limit_gb=%s; stopping capture", ARGS.max_gb)
+                    break
 
         end_event()
     finally:
