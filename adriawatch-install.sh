@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then
-  echo "Run with: sudo bash install.sh"
+  echo "Run with: sudo bash adriawatch-install.sh"
   exit 1
 fi
 

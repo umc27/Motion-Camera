@@ -22,7 +22,7 @@
 3. Run:
 
    ```bash
-   sudo bash install.sh
+   sudo bash adriawatch-install.sh
    ```
 
 4. Log out and back in once so your account receives the `video` and `audio` group permissions.
@@ -87,7 +87,7 @@ Feature requests and bug reports are welcome. Tell us your Linux distribution, c
 ## Uninstall
 
 ```bash
-sudo bash uninstall.sh
+sudo bash adriawatch-uninstall.sh
 ```
 
 The uninstaller removes the service but deliberately keeps recordings and program files. Delete them yourself only if you no longer need them.
