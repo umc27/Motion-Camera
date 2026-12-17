@@ -1,0 +1,18 @@
+# Private recordings and runtime data
+recordings/
+logs/
+*.mp4
+*.wav
+*.video.mp4
+*.audio.wav
+
+# Python generated files and local backups
+__pycache__/
+*.py[cod]
+*.bak*
+
+# Local environment/editor files
+.venv/
+venv/
+.env
+.DS_Store
